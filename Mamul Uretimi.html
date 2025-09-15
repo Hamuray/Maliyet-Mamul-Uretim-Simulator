@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mamul Üretim Maliyet Simülatörü (Makine Üretimi)</title>
+<style>
+  :root{
+    --bg:#f7f7f9; --card:#fff; --text:#111; --muted:#6b7280; --line:#e5e7eb;
+    --pos:#065f46; --neg:#7f1d1d; --accent:#2563eb; --pill:#eef2ff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial}
+  .container{max-width:1200px;margin:28px auto;padding:0 16px}
+  h1{margin:0 0 12px;font-size:26px}
+  .muted{color:var(--muted);font-size:13px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media (max-width: 980px){ .grid{grid-template-columns:1fr} }
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+  .row{display:grid;grid-template-columns:230px minmax(160px,1fr) 130px 130px;gap:8px;align-items:center;margin:6px 0}
+  .row input{ min-width: 0; }
+  .row label{font-size:14px}
+  input[type="text"]{width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:10px;background:#fff}
+  input[disabled]{background:#f3f4f6;color:#6b7280}
+  .unit{font-size:12px;color:var(--muted)}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 16px}
+  button{border:1px solid var(--line);background:#111827;color:#fff;padding:8px 12px;border-radius:10px;cursor:pointer}
+  button.secondary{background:#fff;color:#111;border-color:#d1d5db}
+  button.accent{background:var(--accent)}
+  .pill{display:inline-block;background:var(--pill);padding:2px 8px;border-radius:999px;font-size:12px}
+  table{width:100%;border-collapse:collapse;margin:8px 0}
+  th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th.right,td.right{text-align:right}
+  .strong{font-weight:700}
+  .pos{color:var(--pos);font-weight:700}
+  .neg{color:var(--neg);font-weight:700}
+  .explain{color:var(--muted);font-size:12px}
+  .section h3{margin:6px 0 6px;font-size:18px}
+  code.formula{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:2px 6px}
+
+  /* RAPORLAR kartı daha kompakt */
+  .grid > .card:nth-child(2){ font-size:13px; line-height:1.35; }
+  .grid > .card:nth-child(2) .section h3{ font-size:16px; margin:4px 0 6px; }
+  .grid > .card:nth-child(2) table th, .grid > .card:nth-child(2) table td{ padding:6px 8px; line-height:1.25 }
+  .grid > .card:nth-child(2) .explain{ font-size:11px; line-height:1.2 }
+  .grid > .card:nth-child(2) .section{ margin-bottom:8px }
+  .sep{ border:0; border-top:1px solid var(--line); margin:12px 0 }
+  #simPanel select{ padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:#fff }
+  #histCanvas{ width:100%; display:block }
+</style>
+</head>
+<body>
+  <div class="container">
+    <h1>Mamul Üretim Maliyet Simülatörü <span class="pill">Makine Üretimi</span></h1>
+    <div class="muted">Sayı biçimi: bindelik <b>.</b>, ondalık <b>,</b>. Büyük girişler bine, küçük girişler tam sayıya yuvarlanır.</div>
+
+    <div class="toolbar">
+      <button id="editBtn" class="secondary">Değiştir</button>
+      <button id="applyBtn" class="accent">Uygula</button>
+      <button id="randBtn">Yenile (Rastgele)</button>
+    </div>
+
+    <div class="grid">
+      <!-- Girdiler -->
+      <div class="card">
+        <h3>Girdiler (Değer • Min • Max)</h3>
+        <div id="inputs"></div>
+        <div class="muted" style="margin-top:8px">
+          İpucu: <b>Değiştir</b> ile min–maks ve değer alanlarını aktif edin. <b>Uygula</b> ile kendi girdilerinizle hesaplayın.
+          <b>Yenile</b> yalnızca aralıklara göre rastgele değer üretir.
+        </div>
+        <hr class="sep" />
+        <!-- Simülasyon paneli -->
+        <div id="simPanel">
+          <h3>Monte Carlo Simülasyonu</h3>
+          <div class="toolbar" style="margin-top:6px">
+            <select id="simSelect">
+              <option value="10">10 defa dene</option>
+              <option value="100">100 defa dene</option>
+              <option value="1000" selected>1000 defa dene</option>
+              <option value="10000">10000 defa dene</option>
+            </select>
+            <button id="simRun" class="accent">Çalıştır</button>
+            <button id="simClear" class="secondary">Temizle</button>
+          </div>
+          <div class="card" style="padding:10px;margin-top:10px">
+            <canvas id="histCanvas" height="220"></canvas>
+            <div id="simStats" class="muted" style="margin-top:6px"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Çıktılar -->
+      <div class="card">
+        <div id="outputs"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ========= Sayısal yardımcılar (TR) ========= */
+const nf0 = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 0, minimumFractionDigits: 0 });
+const nf2 = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+function fmt(n, d=0){ if (!isFinite(n)) return '—'; return d===0 ? nf0.format(Math.round(n)) : nf2.format(n); }
+function fmtMaybe2(n){ const v = Math.round(n*100)/100; return (Math.abs(v - Math.round(v)) < 1e-9) ? fmt(v,0) : fmt(v,2); }
+function parseTR(s){ if (typeof s === 'number') return s; if (!s) return NaN; s=(''+s).trim().replace(/\./g,'').replace(',','.'); const v=Number(s); return isFinite(v)?v:NaN; }
+function roundBigSmall(v){ const abs=Math.abs(v); return abs>=1000 ? Math.round(v/1000)*1000 : Math.round(v); }
+function clamp(v,a,b){ return Math.min(Math.max(v,a),b); }
+function randIn(lo,hi){ return lo + Math.random()*(hi-lo); }
+
+/* ========= Model (Mamul) =========
+   Üretim: adet/saat × saat/gün × gün/ay
+   Değişkenler: kg/saat × TL/kg, kWh/saat × TL/kWh
+   Sabitler: personel, yemek (kişi×gün×TL), bakım, amortisman (3 kalem), pazarlama, GYG, finansman
+*/
+const state = {
+  editMode:false,
+  vars:[
+    // Üretim parametreleri
+    {id:'ratePerHour', label:'Hat Kapasitesi', unit:'adet/saat', kind:'int', min:60, max:100, value:80},
+    {id:'hoursPerDay', label:'Günlük Çalışma', unit:'saat/gün', kind:'int', min:6, max:10, value:8},
+    {id:'days', label:'Aylık Gün', unit:'gün', kind:'int', min:24, max:31, value:30},
+    {id:'unitPrice', label:'Birim Satış Fiyatı', unit:'TL/adet', kind:'int', min:110, max:140, value:120},
+
+    // Hammadde & Enerji (saatlik)
+    {id:'matKgPerHour', label:'Hammadde Tüketimi', unit:'kg/saat', kind:'int', min:160, max:240, value:200},
+    {id:'matPricePerKg', label:'Hammadde Fiyatı', unit:'TL/kg', kind:'int', min:24, max:36, value:30},
+    {id:'energyKwhPerHour', label:'Enerji Tüketimi', unit:'kWh/saat', kind:'int', min:90, max:150, value:120},
+    {id:'energyPricePerKwh', label:'Enerji Fiyatı', unit:'TL/kWh', kind:'int', min:4, max:6, value:5},
+
+    // Personel & Yemek & Bakım
+    {id:'staffCount', label:'Personel Sayısı', unit:'kişi', kind:'int', min:8, max:12, value:10},
+    {id:'staffCostPerPerson', label:'Kişi Başına Ücret', unit:'TL/ay', kind:'thousand', min:30000, max:32000, value:30621.48},
+    {id:'mealPerPersonPerDay', label:'Yemek Bedeli', unit:'TL/kişi-gün', kind:'int', min:180, max:220, value:200},
+    {id:'maintenanceMonthly', label:'Tamir-Bakım', unit:'TL/ay', kind:'thousand', min:30000, max:60000, value:42000},
+
+    // Amortisman kalemleri (Tutar & Ömür ay)
+    {id:'machinesCost', label:'Makine Tutarı', unit:'TL', kind:'thousand', min:15000000, max:21000000, value:18000000},
+    {id:'machinesLife', label:'Makine Ömrü', unit:'ay', kind:'int', min:96, max:144, value:120},
+    {id:'vehiclesCost', label:'Taşıt Tutarı', unit:'TL', kind:'thousand', min:5000000, max:8000000, value:6000000},
+    {id:'vehiclesLife', label:'Taşıt Ömrü', unit:'ay', kind:'int', min:48, max:72, value:60},
+    {id:'fixturesCost', label:'Demirbaş Tutarı', unit:'TL', kind:'thousand', min:900000, max:1500000, value:1200000},
+    {id:'fixturesLife', label:'Demirbaş Ömrü', unit:'ay', kind:'int', min:48, max:72, value:60},
+
+    // Dönem giderleri & finansman
+    {id:'marketingMonthly', label:'Pazarlama', unit:'TL/ay', kind:'thousand', min:80000, max:120000, value:96000},
+    {id:'adminMonthly', label:'Genel Yönetim', unit:'TL/ay', kind:'thousand', min:120000, max:180000, value:142000},
+    {id:'financeMonthly', label:'Finansman Gideri', unit:'TL/ay', kind:'thousand', min:200000, max:320000, value:260000},
+
+    // Vergi
+    {id:'corpTaxPct', label:'Kurumlar Vergisi', unit:'oran', kind:'percent', min:0.20, max:0.30, value:0.25},
+  ]
+};
+
+/* ========= Input Renderer ========= */
+function renderInputs(){
+  const box=document.getElementById('inputs'); box.innerHTML='';
+  state.vars.forEach(v=>{
+    const row=document.createElement('div'); row.className='row';
+    const valStr=formatValueForInput(v,v.value);
+    const minStr=formatValueForInput(v,v.min);
+    const maxStr=formatValueForInput(v,v.max);
+    row.innerHTML=`
+      <label for="val_${v.id}">
+        ${v.label} <div class="unit">${v.unit}</div>
+      </label>
+      <input id="val_${v.id}" type="text" value="${valStr}" ${state.editMode?'':'disabled'} />
+      <input id="min_${v.id}" type="text" value="${minStr}" ${state.editMode?'':'disabled'} />
+      <input id="max_${v.id}" type="text" value="${maxStr}" ${state.editMode?'':'disabled'} />
+    `;
+    box.appendChild(row);
+  });
+}
+function formatValueForInput(v,x){
+  if (v.kind==='percent') return fmt(x,2).replace(/\./g,'').replace(',',',');
+  if (v.kind==='int') return fmt(x,0);
+  if (v.kind==='thousand') return fmt(x,0);
+  return fmtMaybe2(x);
+}
+
+/* ========= Girdi -> State ========= */
+function applyFromInputs(applyRanges=true){
+  const errors=[];
+  state.vars.forEach(v=>{
+    const val=parseTR(document.getElementById(`val_${v.id}`).value);
+    const min=parseTR(document.getElementById(`min_${v.id}`).value);
+    const max=parseTR(document.getElementById(`max_${v.id}`).value);
+
+    if (applyRanges){
+      if (!isFinite(min)||!isFinite(max)||min>max) errors.push(`${v.label} için geçersiz aralık`);
+      else { v.min=min; v.max=max; }
+    }
+    let newVal=val;
+    if (!isFinite(newVal)) errors.push(`${v.label} değeri boş/uygunsuz`);
+    else{
+      if (v.kind==='percent') newVal=Math.round(newVal*100)/100;
+      else if (v.kind==='int' || v.kind==='thousand') newVal=roundBigSmall(newVal);
+      v.value=clamp(newVal,v.min,v.max);
+    }
+  });
+  if (errors.length){ alert(errors.join('\n')); return false; }
+  const tax=getVal('corpTaxPct'); if (tax<0||tax>1){ alert('Kurumlar vergisi [0..1] olmalı'); return false; }
+  return true;
+}
+
+/* ========= Rastgele ========= */
+function randomizeWithinRanges(){
+  state.vars.forEach(v=>{
+    let r=randIn(v.min,v.max);
+    if (v.kind==='percent') r=Math.round(r*100)/100;
+    else if (v.kind==='int' || v.kind==='thousand') r=roundBigSmall(r);
+    v.value=clamp(r,v.min,v.max);
+  });
+}
+function getVal(id){ return state.vars.find(x=>x.id===id).value; }
+
+/* ========= Çekirdek hesap ========= */
+function compute(){
+  // Üretim miktarı
+  const ratePerHour=getVal('ratePerHour');
+  const hoursPerDay=getVal('hoursPerDay');
+  const days=getVal('days');
+  const unitPrice=getVal('unitPrice');
+  const Q = ratePerHour * hoursPerDay * days; // adet/ay
+  const revenue = Q * unitPrice;
+
+  // Değişkenler (aylık)
+  const matKgPerHour=getVal('matKgPerHour'), matPricePerKg=getVal('matPricePerKg');
+  const energyKwhPerHour=getVal('energyKwhPerHour'), energyPricePerKwh=getVal('energyPricePerKwh');
+  const hoursMonth = hoursPerDay * days;
+
+  const materialKg = matKgPerHour * hoursMonth;
+  const materialCost = materialKg * matPricePerKg;
+
+  const energyKwh = energyKwhPerHour * hoursMonth;
+  const energyCost = energyKwh * energyPricePerKwh;
+
+  const variableTotal = materialCost + energyCost;
+  const b = Q>0 ? (variableTotal/Q) : NaN;
+
+  // Sabit üretim giderleri
+  const staffCount=getVal('staffCount'), staffCPP=getVal('staffCostPerPerson');
+  const staff = staffCount * staffCPP;
+
+  const mealPPD=getVal('mealPerPersonPerDay');
+  const meal = staffCount * days * mealPPD;
+
+  const maintenance=getVal('maintenanceMonthly');
+
+  // Amortismanlar
+  const amortMachines = getVal('machinesCost')/getVal('machinesLife');
+  const amortVehicles = getVal('vehiclesCost')/getVal('vehiclesLife');
+  const amortFixtures = getVal('fixturesCost')/getVal('fixturesLife');
+  const amort = amortMachines + amortVehicles + amortFixtures;
+
+  // Dönem giderleri ve finans
+  const marketing=getVal('marketingMonthly');
+  const admin=getVal('adminMonthly');
+  const finance=getVal('financeMonthly');
+
+  // Üretim maliyeti (COGM)
+  const productionCosts = variableTotal + staff + meal + maintenance + amort;
+
+  // K/Z
+  const grossProfit = revenue - productionCosts;
+  const operatingProfit = grossProfit - (marketing + admin);
+  const profitBeforeTax = operatingProfit - finance;
+  const taxPct=getVal('corpTaxPct');
+  const tax = profitBeforeTax>0 ? profitBeforeTax*taxPct : 0;
+  const netProfit = profitBeforeTax - tax;
+
+  // Sabit/Değişken ayrımı (S ve b)
+  const fixedProd = staff + meal + maintenance + amort;
+  const fixedPeriod = marketing + admin + finance;
+  const S = fixedProd + fixedPeriod; // toplam sabit
+  const TM = variableTotal + S;
+
+  // Başabaş
+  const denom = unitPrice - b;
+  const bepQ = denom>0 ? (S/denom) : NaN;
+  const bepDaily = isFinite(bepQ) ? (bepQ / days) : NaN;
+
+  return {
+    Q, revenue,
+    materialKg, materialCost, energyKwh, energyCost, variableTotal, b,
+    staff, meal, maintenance, amort, amortMachines, amortVehicles, amortFixtures,
+    marketing, admin, finance,
+    productionCosts, grossProfit, operatingProfit, profitBeforeTax, tax, netProfit,
+    fixedProd, fixedPeriod, S, TM, denom, bepQ, bepDaily,
+    inputs:{ratePerHour,hoursPerDay,days,unitPrice,matKgPerHour,matPricePerKg,energyKwhPerHour,energyPricePerKwh}
+  };
+}
+
+/* ========= Çıktı Renderer ========= */
+function renderOutputs(){
+  const r=compute();
+  const o=document.getElementById('outputs');
+  const negOrPos = n => n<0 ? 'neg' : 'pos';
+
+  o.innerHTML = `
+    <div class="section">
+      <h3>Hızlı Özet</h3>
+      <table>
+        <tr><th>Aylık Üretim (Q)</th><td class="right strong">${fmt(r.Q)}</td>
+            <td class="explain">= ${fmt(getVal('ratePerHour'))} adet/s × ${fmt(getVal('hoursPerDay'))} s/gün × ${fmt(getVal('days'))} gün</td></tr>
+        <tr><th>Aylık Gelir</th><td class="right strong">${fmt(r.revenue)}</td>
+            <td class="explain">= Q × Fiyat = ${fmt(r.Q)} × ${fmt(getVal('unitPrice'))}</td></tr>
+        <tr><th>Hammadde Kullanımı</th><td class="right strong">${fmt(r.materialKg)}</td>
+            <td class="explain">= ${fmt(getVal('matKgPerHour'))} kg/s × ${fmt(getVal('hoursPerDay'))} × ${fmt(getVal('days'))}</td></tr>
+        <tr><th>Enerji Tüketimi</th><td class="right strong">${fmt(r.energyKwh)}</td>
+            <td class="explain">= ${fmt(getVal('energyKwhPerHour'))} kWh/s × ${fmt(getVal('hoursPerDay'))} × ${fmt(getVal('days'))}</td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <h3>Üretim Giderleri</h3>
+      <table>
+        <tr><td>Hammadde Gideri</td><td class="right">${fmt(r.materialCost)}</td>
+            <td class="explain">= ${fmt(r.materialKg)} kg × ${fmt(getVal('matPricePerKg'))} TL/kg</td></tr>
+        <tr><td>Enerji Gideri</td><td class="right">${fmt(r.energyCost)}</td>
+            <td class="explain">= ${fmt(r.energyKwh)} kWh × ${fmt(getVal('energyPricePerKwh'))} TL/kWh</td></tr>
+        <tr><td>Personel</td><td class="right">${fmt(r.staff)}</td>
+            <td class="explain">= ${fmt(getVal('staffCount'))} × ${fmt(getVal('staffCostPerPerson'))}</td></tr>
+        <tr><td>Yemek</td><td class="right">${fmt(r.meal)}</td>
+            <td class="explain">= ${fmt(getVal('staffCount'))} × ${fmt(getVal('days'))} × ${fmt(getVal('mealPerPersonPerDay'))}</td></tr>
+        <tr><td>Tamir-Bakım</td><td class="right">${fmt(r.maintenance)}</td><td class="explain">sabit</td></tr>
+        <tr><td>Amortisman (Toplam)</td><td class="right">${fmt(r.amort)}</td>
+            <td class="explain">Makine ${fmt(r.amortMachines)} + Taşıt ${fmt(r.amortVehicles)} + Demirbaş ${fmt(r.amortFixtures)}</td></tr>
+        <tr><th>Toplam Üretim Gideri</th><th class="right strong">${fmt(r.productionCosts)}</th><td></td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <h3>Kâr / Zarar Tablosu (Aylık)</h3>
+      <table>
+        <tr><td>Satış Geliri</td><td class="right strong">${fmt(r.revenue)}</td><td class="explain">= Q × Fiyat</td></tr>
+        <tr><td>Satılan Mamul Maliyeti</td><td class="right neg strong">-${fmt(r.productionCosts)}</td><td class="explain">Üretim Giderleri</td></tr>
+        <tr><th>Brüt Kâr</th><th class="right ${negOrPos(r.grossProfit)}">${fmt(r.grossProfit)}</th><td class="explain">= Satışlar − SMM</td></tr>
+        <tr><td>Pazarlama</td><td class="right neg">-${fmt(r.marketing)}</td><td class="explain">dönem</td></tr>
+        <tr><td>Genel Yönetim</td><td class="right neg">-${fmt(r.admin)}</td><td class="explain">dönem</td></tr>
+        <tr><th>Faaliyet Kâr/Zararı</th><th class="right ${negOrPos(r.operatingProfit)}">${fmt(r.operatingProfit)}</th><td></td></tr>
+        <tr><td>Finansman Giderleri</td><td class="right neg">-${fmt(r.finance)}</td><td class="explain">dönem</td></tr>
+        <tr><th>Vergi Öncesi K/Z</th><th class="right ${negOrPos(r.profitBeforeTax)}">${fmt(r.profitBeforeTax)}</th><td></td></tr>
+        <tr><td>Dönem Vergisi</td><td class="right neg">-${fmt(r.tax)}</td><td class="explain">${fmt(getVal('corpTaxPct'),2)} × pozitif VK</td></tr>
+        <tr><th>Net Kâr/Zarar</th><th class="right ${negOrPos(r.netProfit)}">${fmt(r.netProfit)}</th><td></td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <h3>Sabit / Değişken Ayrımı ve Birim Maliyetler</h3>
+      <table>
+        <tr><td>Toplam Değişken Gider</td><td class="right">${fmt(r.variableTotal)}</td>
+            <td class="explain">Hammadde + Enerji</td></tr>
+        <tr><td>Toplam Sabit Gider</td><td class="right">${fmt(r.S)}</td>
+            <td class="explain">Personel + Yemek + Bakım + Amort. + Paz. + GY + Finans</td></tr>
+        <tr><td>Birim Değişken (b)</td><td class="right strong">${fmtMaybe2(r.b)}</td><td class="explain">= Değişken / Q</td></tr>
+        <tr><td>Birim Sabit</td><td class="right strong">${fmtMaybe2(r.S / r.Q)}</td><td class="explain">= Sabit / Q</td></tr>
+        <tr><th>Birim Toplam Maliyet</th><th class="right strong">${fmtMaybe2(r.TM / r.Q)}</th><td></td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <h3>Maliyet Denklemi</h3>
+      <div class="muted">Toplam Maliyet <code class="formula">TM(Q) = S + b·Q</code></div>
+      <div>Burada S = <b>${fmt(r.S)}</b>, b = <b>${fmtMaybe2(r.b)}</b></div>
+      <div class="explain">S = Sabit Giderler; b = Birim Değişken Maliyet</div>
+    </div>
+
+    <div class="section">
+      <h3>Başabaş Analizi</h3>
+      <table>
+        <tr><td>Başabaş Miktarı (Aylık)</td><td class="right strong">${isFinite(r.bepQ)?fmt(r.bepQ):'—'}</td><td class="explain">= S / (Fiyat − b)</td></tr>
+        <tr><td>Günlük Başabaş</td><td class="right strong">${isFinite(r.bepDaily)?fmt(r.bepDaily):'—'}</td><td class="explain">= BBM / gün</td></tr>
+      </table>
+      ${ (isFinite(r.denom) && r.denom<=0) ? `<div class="neg">Uyarı: Fiyat ≤ birim değişken maliyet → başabaş tanımsız.</div>`:''}
+    </div>
+  `;
+}
+
+/* ========= Simülasyon ========= */
+let simData = { profits: [], mean:0, std:0, min:0, max:0 };
+
+function computeFrom(inputs){
+  // Q ve gelir
+  const Q = inputs.ratePerHour * inputs.hoursPerDay * inputs.days;
+  const revenue = Q * inputs.unitPrice;
+
+  // değişkenler
+  const hoursMonth = inputs.hoursPerDay * inputs.days;
+  const materialKg = inputs.matKgPerHour * hoursMonth;
+  const materialCost = materialKg * inputs.matPricePerKg;
+  const energyKwh = inputs.energyKwhPerHour * hoursMonth;
+  const energyCost = energyKwh * inputs.energyPricePerKwh;
+  const variableTotal = materialCost + energyCost;
+
+  // sabitler
+  const staff = inputs.staffCount * inputs.staffCostPerPerson;
+  const meal = inputs.staffCount * inputs.days * inputs.mealPerPersonPerDay;
+  const amort = (inputs.machinesCost/inputs.machinesLife) + (inputs.vehiclesCost/inputs.vehiclesLife) + (inputs.fixturesCost/inputs.fixturesLife);
+  const productionCosts = variableTotal + staff + meal + inputs.maintenanceMonthly + amort;
+
+  const gross = revenue - productionCosts;
+  const op = gross - (inputs.marketingMonthly + inputs.adminMonthly);
+  const pbt = op - inputs.financeMonthly;
+  const tax = pbt>0 ? pbt*inputs.corpTaxPct : 0;
+  const net = pbt - tax;
+  return net;
+}
+function sampleRandomVars(){
+  const obj={};
+  state.vars.forEach(v=>{
+    let r=randIn(v.min,v.max);
+    if (v.kind==='percent') r=Math.round(r*100)/100;
+    else if (v.kind==='int' || v.kind==='thousand') r=roundBigSmall(r);
+    obj[v.id]=r;
+  });
+  return obj;
+}
+function drawHistogram(){
+  const canvas=document.getElementById('histCanvas'); const ctx=canvas.getContext('2d');
+  canvas.width=canvas.clientWidth; const W=canvas.width, H=canvas.height;
+  ctx.clearRect(0,0,W,H);
+  if (simData.profits.length===0) return;
+
+  const arr=simData.profits, min=simData.min, max=simData.max, range=max-min;
+  const binsCount=20, binW=range/binsCount, bins=new Array(binsCount).fill(0);
+  arr.forEach(p=>{ const idx=Math.min(Math.floor((p-min)/binW), binsCount-1); bins[idx]++; });
+  const maxBin=Math.max(...bins);
+
+  ctx.fillStyle='rgba(37,99,235,0.7)'; ctx.strokeStyle='rgba(37,99,235,1)'; ctx.lineWidth=1;
+  for(let i=0;i<binsCount;i++){
+    const x=(i/binsCount)*W, h=(bins[i]/maxBin)*(H-40), y=H-30-h;
+    ctx.fillRect(x,y,W/binsCount-2,h); ctx.strokeRect(x,y,W/binsCount-2,h);
+  }
+
+  // eksenler
+  ctx.strokeStyle='#000'; ctx.lineWidth=1; ctx.beginPath();
+  ctx.moveTo(0,H-30); ctx.lineTo(W,H-30); ctx.moveTo(0,H-30); ctx.lineTo(0,10); ctx.stroke();
+  ctx.fillStyle='#000'; ctx.font='12px Arial';
+  ctx.fillText('Net Kâr (TL)', W/2-30, H-5);
+  ctx.save(); ctx.translate(15,H/2); ctx.rotate(-Math.PI/2); ctx.fillText('Frekans',0,0); ctx.restore();
+
+  // istatistikler
+  const statsDiv=document.getElementById('simStats');
+  statsDiv.innerHTML = `
+    <div><strong>İstatistikler:</strong></div>
+    <div>Ortalama: ${fmt(simData.mean)}</div>
+    <div>Standart Sapma: ${fmt(simData.std)}</div>
+    <div>Min: ${fmt(simData.min)}</div>
+    <div>Maks: ${fmt(simData.max)}</div>
+  `;
+}
+
+/* ========= Etkileşim ========= */
+function setEditMode(on){
+  state.editMode=on;
+  document.getElementById('editBtn').textContent = on ? 'Değiştir (Kapat)' : 'Değiştir';
+  renderInputs();
+  if(on){ const first=document.querySelector('#inputs input[id^="val_"]'); if(first){ first.focus(); first.select(); } }
+}
+document.getElementById('editBtn').addEventListener('click', ()=>{
+  if (state.editMode){ const ok=applyFromInputs(true); if(!ok) return; renderOutputs(); setEditMode(false); }
+  else setEditMode(true);
+});
+document.getElementById('applyBtn').addEventListener('click', ()=>{ const ok=applyFromInputs(true); if(!ok) return; renderOutputs(); });
+document.getElementById('randBtn').addEventListener('click', ()=>{ randomizeWithinRanges(); renderInputs(); renderOutputs(); });
+
+document.getElementById('simRun').addEventListener('click', ()=>{
+  const count=parseInt(document.getElementById('simSelect').value)||1000;
+  simData.profits=[];
+  for(let i=0;i<count;i++){ const inp=sampleRandomVars(); const p=computeFrom(inp); simData.profits.push(p); }
+  simData.mean = simData.profits.reduce((a,b)=>a+b,0)/simData.profits.length;
+  simData.std = Math.sqrt(simData.profits.reduce((a,b)=>a+(b-simData.mean)**2,0)/simData.profits.length);
+  simData.min = Math.min(...simData.profits);
+  simData.max = Math.max(...simData.profits);
+  drawHistogram();
+});
+document.getElementById('simClear').addEventListener('click', ()=>{ simData={profits:[],mean:0,std:0,min:0,max:0}; drawHistogram(); });
+
+/* ========= İlk yükleme ========= */
+(function init(){
+  randomizeWithinRanges();    // aralıklardan başlat
+  // sonra örnek senaryoya daha yakın değerler için bazılarını sabitle
+  const set=(id,val)=>{ const v=state.vars.find(x=>x.id===id); if(v){ v.value=clamp(val,v.min,v.max); } };
+  set('ratePerHour',80); set('hoursPerDay',8); set('days',30); set('unitPrice',120);
+  set('matKgPerHour',200); set('matPricePerKg',30);
+  set('energyKwhPerHour',120); set('energyPricePerKwh',5);
+  set('staffCount',10); set('staffCostPerPerson',30621.48);
+  set('mealPerPersonPerDay',200);
+  set('maintenanceMonthly',42000);
+  set('machinesCost',18000000); set('machinesLife',120);
+  set('vehiclesCost',6000000);  set('vehiclesLife',60);
+  set('fixturesCost',1200000);  set('fixturesLife',60);
+  set('marketingMonthly',96000); set('adminMonthly',142000); set('financeMonthly',260000);
+  set('corpTaxPct',0.25);
+
+  renderInputs();
+  renderOutputs();
+  drawHistogram();
+  window.addEventListener('resize', drawHistogram);
+})();
+</script>
+</body>
+</html>
